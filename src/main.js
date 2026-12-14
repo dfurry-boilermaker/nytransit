@@ -1,3 +1,4 @@
+import { cityCamera } from './city-camera.js';
 import { relief,fitTunnels } from './earth.js';
 import { riverSection } from './river-section.js';
 import { landscape } from './landscape.js';
@@ -214,8 +215,7 @@ function buildBuildings(list,matches) {
 }
 
 function updateSkyline() {
-  const skyline = $('view-skyline').classList.contains('active') ||
-    (animDone && $('view-harbor').classList.contains('active'));
+  const skyline = $('view-skyline').classList.contains('active');
   const fade = activeLine ? 0 : THREE.MathUtils.smoothstep(camera.position.y, 0, skyline ? 155 : 550);
   cityBuildings.visible = fade > 0;
   blocks.opacity = fade*(skyline ? 1 : 0.32);
@@ -506,11 +506,8 @@ function cancelCameraTween() {
   controls.update();
 }
 function frameCity() {
-  // Across the Hudson toward Midtown, with Hudson Yards in the foreground.
-  const [cx, , cz] = META.camera.center;
-  const target = new THREE.Vector3(cx - 667, 175, cz + 874);
-  const offset = new THREE.Vector3().setFromSphericalCoords(5280, Math.PI / 2 - 0.114, -1.11);
-  moveCamera(target.clone().add(offset), target);
+  const { position, target } = cityCamera(META.camera.center);
+  moveCamera(position, target);
   setActive('view-harbor');
 }
 function frameSkyline() {
