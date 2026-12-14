@@ -2,53 +2,106 @@
 <html lang="en">
   <head>
     <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no" />
-    <title>NYTransit · NYC in 3D — subways at their real depths</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <title>NYTransit · Explore New York’s subway in 3D</title>
+    <meta name="description" content="Explore NYC subway and PATH stations in 3D. Compare estimated station depths, see the skyline and trace tunnels beneath the rivers." />
     <link rel="stylesheet" href="./src/style.css" />
   </head>
   <body>
-    <canvas id="scene"></canvas>
-
-    <div id="loader"><div class="spin"></div><span>Building New York…</span></div>
-
-    <header id="titlebar">
-      <h1>NY<span>Transit</span></h1>
-      <p>The subway at its real depth · from the harbor</p>
+    <canvas id="scene" aria-label="3D transit map of New York City"></canvas>
+    <header hidden>
+      <h1>NYTransit</h1>
+      <button id="lines" aria-haspopup="dialog"><i></i>Lines</button>
+      <button id="find" aria-haspopup="dialog"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg>Search map</button>
     </header>
+    <dialog id="routes" aria-labelledby="lines-title">
+      <div class="card">
+        <button class="x" aria-label="Close lines">×</button>
+        <div class="eyebrow">Network index</div>
+        <h2 id="lines-title">Explore a line</h2>
+        <div id="line-list"></div>
+      </div>
+    </dialog>
+    <aside id="profile" hidden>
+      <button class="x" aria-label="Show full network">×</button>
+      <div id="line-title"></div>
+      <div id="graph"></div>
+      <div class="station-nav">
+        <button id="prev" aria-label="Previous station">←</button>
+        <button id="inspect"></button>
+        <button id="next" aria-label="Next station">→</button>
+      </div>
+    </aside>
+    <button hidden id="feature"><span class="eyebrow">Station study &nbsp; / &nbsp; 01</span>Times Square <span>↗</span></button>
+    <dialog id="finder" aria-label="Search map">
+      <div class="card">
+        <input id="query" type="search" aria-label="Station, line or bridge" placeholder="Station, line or bridge" autocomplete="off" autofocus />
+        <button class="x" aria-label="Close search">×</button>
+        <div id="matches" role="status"></div>
+        <div id="results"></div>
+      </div>
+    </dialog>
+    <div id="marker" hidden></div>
+    <aside id="selection" hidden>
+      <div role="status"></div>
+      <button id="study">Inspect section ↗</button>
+      <button class="x" aria-label="Clear station">×</button>
+    </aside>
+
+    <div hidden id="section-dimension"></div>
+    <section hidden id="study-panel">
+      <button id="back">← Back to map</button>
+      <div class="eyebrow">Station section &nbsp; / &nbsp; schematic</div>
+      <h2 id="study-name"></h2>
+      <div id="study-levels" class="levels"></div>
+      <p>White grid marks street level. Vertical distances are exaggerated. ~ indicates an estimate.</p>
+    </section>
+    <noscript>Enable JavaScript to explore NYTransit.</noscript>
+    <div id="loader" role="status"><strong>NYTransit</strong><div class="spin"></div><span>Building New York…</span></div>
+
+    <aside id="section-key" aria-label="Cross-section layers">
+      <div class="eyebrow">East River section</div>
+      <strong>Manhattan to Brooklyn</strong>
+      <div class="section-layer waterline"><span>Water surface</span></div>
+      <div class="section-layer bed"><span>Riverbed</span></div>
+      <div class="section-layer tubes"><span>L train tunnel</span></div>
+      <p>Estimated profile. Vertical distances are exaggerated.</p>
+    </aside>
+
+    <div id="hint"><span>Drag</span> to orbit <b>·</b> <span>Scroll</span> to zoom</div>
 
     <div id="intro">
       <div class="phase" id="intro-phase">Surveying the route</div>
       <div class="year" id="intro-year">1904</div>
       <div class="pbar"><div id="intro-fill"></div></div>
-      <div class="sub">building the subway, line by line</div>
+      <div class="sub">An illustrated timeline · modern routes</div>
     </div>
 
+    <button id="skip" hidden>Skip intro →</button>
     <div id="tooltip" hidden></div>
 
-    <!-- compact, responsive control bar (desktop + mobile) -->
-    <nav id="dock">
+    <nav hidden id="dock" aria-label="Map controls">
       <div class="views">
-        <button id="view-harbor" class="active">Harbor</button>
-        <button id="view-top">Top</button>
-        <button id="view-cut">Cross-section</button>
+        <button id="view-harbor" class="active"><i class="view-icon perspective"></i>City</button>
+        <button id="view-skyline"><i class="view-icon skyline"></i>Skyline</button>
+        <button id="view-top"><i class="view-icon top"></i>Plan</button>
+        <button id="view-cut"><i class="view-icon cut"></i>Section</button>
       </div>
       <div class="sep"></div>
-      <div class="depth">
-        <label for="ve">Depth <b id="ve-val">50×</b></label>
-        <input type="range" id="ve" min="1" max="100" step="1" value="50" />
-      </div>
-      <button id="about-btn" class="linklike">about</button>
+      <button id="about-btn" class="linklike" aria-label="About this map">i</button>
     </nav>
 
-    <div id="about" hidden>
+    <dialog id="about" aria-labelledby="about-title">
       <div class="card">
-        <button id="about-close" class="x">×</button>
-        <h3>About this map</h3>
-        <p id="about-body"></p>
+        <button id="about-close" class="x" aria-label="Close">×</button>
+        <div class="eyebrow">The project</div>
+        <h3 id="about-title">About this map</h3>
+        <p>Drag to orbit, pinch or scroll to zoom, and pan with two fingers or the right mouse button. Tap a station for details. White bars mark street level. Platforms are schematic and vertical distances are exaggerated. Select a station to compare nearby levels.</p>
+        <button id="replay">Play the illustrated timeline →</button><p id="about-body"></p>
         <ul id="about-sources"></ul>
-        <p class="fine">Depths, ground elevations and building heights are approximate. A visualization, not an engineering reference.</p>
+        <p class="fine">Static map with approximate heights and depths. Riverbeds combine elevation samples with modeled shallows where depth data is missing. The intro groups modern lines by era. Bridge spans and approaches are schematic. New Jersey buildings include data © OpenStreetMap contributors.</p>
       </div>
-    </div>
+    </dialog>
 
     <script type="module" src="./src/main.js"></script>
   </body>

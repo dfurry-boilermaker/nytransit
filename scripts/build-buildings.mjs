@@ -33,28 +33,53 @@ function ground(x, z) {
   return Math.max(0, (a * (1 - tx) + b * tx) * (1 - tz) + (c * (1 - tx) + d * tx) * tz);
 }
 
-// Manhattan core: Battery up to ~72nd St (the harbor-facing skyline).
-const N = 40.775, W_ = -74.022, S = 40.700, E = -73.940;
-const CAP = 14000; // keep the tallest this many
-const CACHE = '/tmp/nyc_buildings.json';
+// All five boroughs, fetched in overlapping regional tiles. A spatially
+// balanced selection below keeps recognizable neighborhood density instead of
+// retaining only Manhattan's tallest towers.
+const REGIONS = [
+  ['manhattan', 40.885, -74.030, 40.690, -73.900],
+  ['bronx', 40.920, -73.940, 40.780, -73.750],
+  ['queens', 40.825, -73.965, 40.535, -73.690],
+  ['brooklyn', 40.745, -74.055, 40.560, -73.830],
+];
+const CAP = 38000;
+const CACHE = '/tmp/nyc_buildings_all_boroughs_v2.json';
 
 if (!existsSync(CACHE)) {
   const url = 'https://data.cityofnewyork.us/resource/5zhs-2jue.json';
-  const where = `height_roof>25 AND within_box(the_geom,${N},${W_},${S},${E})`;
-  const cmd = `curl -sSL -m 240 --compressed -G "${url}"` +
-    ` --data-urlencode '$select=the_geom,height_roof'` +
-    ` --data-urlencode '$where=${where}'` +
-    ` --data-urlencode '$limit=80000' -o "${CACHE}"`;
-  console.log('Querying NYC building footprints…');
-  let ok = false;
-  for (let a = 0; a < 3; a++) {
-    try {
-      execSync(cmd);
-      const t = readFileSync(CACHE, 'utf8');
-      if (t.trim().startsWith('[')) { ok = true; break; }
-    } catch { /* retry */ }
+  const all = new Map();
+  console.log('Querying NYC building footprints across all boroughs…');
+  for (const [name, n, w, s, e] of REGIONS) {
+    for (let offset = 0; ; offset += 50000) {
+      const tmp = `/tmp/nyc_${name}_${offset}.json`;
+      const where = `height_roof>25 AND within_box(the_geom,${n},${w},${s},${e})`;
+      const cmd = `curl -sSL -m 240 --compressed -G "${url}"` +
+        ` --data-urlencode '$select=bin,the_geom,height_roof'` +
+        ` --data-urlencode '$where=${where}'` +
+        ` --data-urlencode '$limit=50000' --data-urlencode '$offset=${offset}' -o "${tmp}"`;
+      let page = null;
+      if (existsSync(tmp)) {
+        try {
+          const cached = JSON.parse(readFileSync(tmp, 'utf8'));
+          if (Array.isArray(cached)) page = cached;
+        } catch { /* refetch invalid partial response */ }
+      }
+      if (!page) {
+        for (let a = 0; a < 5; a++) {
+          try {
+            execSync(cmd);
+            page = JSON.parse(readFileSync(tmp, 'utf8'));
+            if (Array.isArray(page)) break;
+          } catch { page = null; }
+        }
+      }
+      if (!page) throw new Error(`NYC building fetch failed for ${name}`);
+      for (const row of page) all.set(row.bin || `${name}-${offset}-${all.size}`, row);
+      console.log(`  ${name}: ${Math.min(offset + page.length, all.size)} rows processed`);
+      if (page.length < 50000) break;
+    }
   }
-  if (!ok) throw new Error('NYC building fetch failed');
+  writeFileSync(CACHE, JSON.stringify([...all.values()]));
 }
 
 const rows = JSON.parse(readFileSync(CACHE, 'utf8'));
@@ -64,6 +89,11 @@ function shoelace(pts) {
   let a = 0;
   for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) a += pts[j][0] * pts[i][1] - pts[i][0] * pts[j][1];
   return Math.abs(a) / 2;
+}
+function ringCenter(ring) {
+  let x = 0, z = 0;
+  for (const p of ring) { x += p[0]; z += p[1]; }
+  return [x / ring.length, z / ring.length];
 }
 
 let builds = [];
@@ -85,9 +115,23 @@ for (const r of rows) {
 }
 
 const total = builds.length;
-builds.sort((a, b) => b.h - a.h);      // tallest first -> real skyline
-const dropped = Math.max(0, total - CAP);
-builds = builds.slice(0, CAP);
+builds.sort((a, b) => b.h - a.h);
+
+// Preserve the globally important skyline, then retain the tallest buildings
+// in every 500 m cell. This makes Upper Manhattan, the Bronx, Queens and
+// Brooklyn continuous without sending hundreds of thousands of meshes.
+const selected = new Set(builds.slice(0, 6500));
+const cells = new Map();
+for (const b of builds) {
+  const [cx, cz] = ringCenter(b.ring);
+  const key = `${Math.floor(cx / 500)},${Math.floor(cz / 500)}`;
+  if (!cells.has(key)) cells.set(key, []);
+  const bucket = cells.get(key);
+  if (bucket.length < 14) bucket.push(b);
+}
+for (const bucket of cells.values()) for (const b of bucket) selected.add(b);
+builds = [...selected].sort((a, b) => b.h - a.h).slice(0, CAP);
+const dropped = Math.max(0, total - builds.length);
 
 // --- New Jersey waterfront (OSM): Jersey City, Hoboken, Weehawken skylines ---
 const NJ_CACHE = '/tmp/nj_buildings.json';
@@ -121,7 +165,7 @@ nj = nj.slice(0, 3500);
 console.log(`  New Jersey buildings: ${nj.length}`);
 builds = builds.concat(nj);
 
-writeFileSync(OUT, JSON.stringify({ count: builds.length, dropped, buildings: builds }));
+writeFileSync(OUT, JSON.stringify({ count: builds.length, nycCount: builds.length - nj.length, dropped, buildings: builds }));
 const kb = (readFileSync(OUT).length / 1024).toFixed(0);
 console.log(`Wrote ${OUT}  (${kb} KB)  ${builds.length} buildings kept, ${dropped} shorter ones dropped`);
 console.log(`  tallest: ${builds[0].h} m, median-ish: ${builds[Math.floor(builds.length / 2)].h} m`);
