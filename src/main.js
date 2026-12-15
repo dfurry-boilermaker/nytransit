@@ -60,8 +60,9 @@ try {
   throw error;
 }
 canvas.addEventListener('webglcontextlost', () => showError('Graphics connection lost. Reload the map to continue.'));
-const isMobile = matchMedia('(max-width: 760px)').matches;
-renderer.setPixelRatio(Math.min(devicePixelRatio, isMobile ? 1.5 : 2));
+const isMobile = matchMedia('(max-width: 760px), (pointer: coarse) and (max-height: 760px)').matches;
+const pixelRatio = Math.min(devicePixelRatio, isMobile ? 1.5 : 2);
+renderer.setPixelRatio(pixelRatio);
 renderer.setSize(innerWidth, innerHeight);
 renderer.setClearColor(0x050505, 1);
 renderer.outputColorSpace = THREE.SRGBColorSpace;
@@ -78,7 +79,7 @@ controls.dampingFactor = 0.045;
 controls.rotateSpeed = 0.58;
 controls.zoomSpeed = 0.72;
 controls.panSpeed = 0.68;
-controls.maxDistance = 90000;
+controls.maxDistance = 150000;
 controls.minDistance = 250;
 controls.maxPolarAngle = Math.PI * 0.99;
 
@@ -252,10 +253,10 @@ function makeTubeGeometry(raw, radius) {
   const points = raw.map((p) => new THREE.Vector3(...p));
   const curve = new THREE.CatmullRomCurve3(points, false, 'centripetal');
   const segments = Math.min(720, Math.max(28, raw.length - 1));
-  return new THREE.TubeGeometry(curve, segments, radius, 6, false);
+  return new THREE.TubeGeometry(curve, segments, radius, isMobile ? 5 : 6, false);
 }
 function makeLine(rawIn, color, width, opacity, dashed, year, tubeRadius = 0) {
-  const raw = rawIn.length >= 3 ? chaikin(rawIn, 3) : rawIn; // smooth hard corners
+  const raw = rawIn.length >= 3 ? chaikin(rawIn, isMobile ? 2 : 3) : rawIn; // smooth hard corners
   const geo = new LineGeometry();
   geo.setPositions(tubeRadius ? raw.flat() : bakePositions(raw));
   const mat = new LineMaterial({ color: new THREE.Color(color).getHex(), linewidth: width, transparent: true, opacity, worldUnits: false, dashed: !!dashed, dashSize: 55, gapSize: 35 });
@@ -355,20 +356,25 @@ function filterLine(track) {
 function exploreLine(track) {
   setActive(null);
   filterLine(track);
+  frameLine(track);
+  showProfile(track,s => {
+    probe.position.set(s.x,s.height,s.z);
+    probe.visible = true;
+    dirty = true;
+  }, openStudy);
+  fitMapPanel();
+}
+
+function frameLine(track) {
   const bounds = new THREE.Box3();
   for (const [x,y,z] of track.points) bounds.expandByPoint(new THREE.Vector3(x,y,z));
   const target = bounds.getCenter(new THREE.Vector3());
   const size = bounds.getSize(new THREE.Vector3());
   const portrait = camera.aspect < 1;
   const distance = Math.max(1500, size.z*(portrait ? 2.1 : 1.35), size.x*1.35/camera.aspect);
-  target.z -= portrait ? distance*0.12 : 0;
+  if (portrait && !phonePortrait.matches) target.z -= distance*0.12;
   if (!portrait) target.x -= distance*0.13;
   moveCamera(target.clone().add(new THREE.Vector3(0,distance, distance*0.18)),target,1.2);
-  showProfile(track,s => {
-    probe.position.set(s.x,s.height,s.z);
-    probe.visible = true;
-    dirty = true;
-  }, openStudy);
 }
 
 function openStudy(s) {
@@ -381,6 +387,7 @@ function openStudy(s) {
     study = stationStudy(complexLevels(stationData,s),routeColor);
     document.body.classList.add('studying');
     $('study-panel').hidden = false;
+    fitMapPanel();
     $('study-name').textContent = s.name;
     $('study-levels').replaceChildren(...study.levels.map(level => {
       const b = document.createElement('button');
@@ -399,13 +406,16 @@ function openStudy(s) {
   const label = $('section-dimension');
   label.textContent = s.depthFt ? (s.documented ? '' : '~') + s.depthFt + ' ft below street' : s.structure;
   label.style.borderColor = routeColor(s.routes[0]);
-  [...$('study-levels').children].forEach((b,i) => b.setAttribute('aria-pressed',String(study.levels[i]===s)));
+  [...$('study-levels').children].forEach((b,i) => {
+    b.setAttribute('aria-pressed',String(study.levels[i]===s));
+    if (study.levels[i] === s) b.scrollIntoView({block:'nearest', inline:'center'});
+  });
   dirty = true;
 }
 
 function fitStudy() {
   const sphere = study.bounds.getBoundingSphere(new THREE.Sphere());
-  const mobile = matchMedia('(max-width:760px)').matches;
+  const mobile = phonePortrait.matches;
   const size = study.bounds.getSize(new THREE.Vector3());
   const dist = Math.max(sphere.radius * (mobile ? 3.15 : 2.65),
     (size.x*0.89 + size.z*0.49)*1.2/camera.aspect + size.z*0.45);
@@ -426,6 +436,8 @@ function closeStudy() {
   study = null;
   document.body.classList.remove('studying');
   $('study-panel').hidden = true;
+  userMoved = false;
+  fitMapPanel();
   $('section-dimension').hidden = true;
   controls.minDistance = 250;
   camera.position.copy(savedCamera.pos);
@@ -466,7 +478,7 @@ function setActive(id) {
   if (activeLine) filterLine(null);
   inSection=id==='view-cut';
   document.body.classList.toggle('river-section',inSection);
-  scene.fog.far=id==='view-top' ? 180000 : 65000;
+  scene.fog.far=id==='view-top' ? Math.max(180000, 145000 / camera.aspect) : 65000;
   for (const b of document.querySelectorAll('#dock .views button')) {
     b.classList.toggle('active', b.id === id);
     b.setAttribute('aria-pressed', String(b.id === id));
@@ -474,7 +486,9 @@ function setActive(id) {
   document.getElementById('section-key').classList.toggle('show', id === 'view-cut');
 }
 const smootherstep = (t) => t * t * t * (t * (t * 6 - 15) + 10);
+let userMoved = false;
 function moveCamera(position, target, duration = 1.65) {
+  userMoved = false;
   cameraTween = {
     started: performance.now(),
     duration: reduced.matches ? 0 : duration * 1000,
@@ -506,7 +520,7 @@ function cancelCameraTween() {
   controls.update();
 }
 function frameCity() {
-  const { position, target } = cityCamera(META.camera.center);
+  const { position, target } = cityCamera(META.camera.center, camera.aspect);
   moveCamera(position, target);
   setActive('view-harbor');
 }
@@ -523,7 +537,7 @@ function frameTop() {
   const [cx, , cz] = META.camera.center;
   // shift toward the collective centroid so Staten Island fits, and pull up high
   moveCamera(
-    new THREE.Vector3(cx - 4000, 56000, cz + 6001),
+    new THREE.Vector3(cx - 4000, Math.max(56000, 49000 / camera.aspect), cz + 6001),
     new THREE.Vector3(cx - 4000, 0, cz + 6000),
     2,
   );
@@ -590,8 +604,12 @@ function finishIntro() {
 
 function setupUI() {
   $('skip').onclick = finishIntro;
-  controls.addEventListener('start', () => { if (!study) clearStation(); });
-  controls.addEventListener('change', () => { dirty = true; $('tooltip').hidden = true; });
+  controls.addEventListener('start', () => { userMoved = true; });
+  controls.addEventListener('change', () => {
+    if (userMoved && selected && !study) clearStation();
+    dirty = true;
+    $('tooltip').hidden = true;
+  });
   document.getElementById('view-harbor').onclick = frameCity;
   document.getElementById('view-skyline').onclick = frameSkyline;
   document.getElementById('view-top').onclick = frameTop;
@@ -606,8 +624,8 @@ function setupPicking() {
   const tip = document.getElementById('tooltip');
   const v = new THREE.Vector3();
   let last = -1;
-  function handle(cx, cy) {
-    let best = 16 * 16, bi = -1;
+  function handle(cx, cy, radius = 16) {
+    let best = radius * radius, bi = -1;
     for (let i = 0; i < stationData.length; i++) {
       const s = stationData[i];
       if (activeLine && !activeLine.stops.some(p=>p.station===s)) continue;
@@ -631,9 +649,14 @@ function setupPicking() {
   canvas.addEventListener('pointerleave', () => { tip.hidden = true; document.body.style.cursor = ''; });
   let down;
   canvas.addEventListener('pointerdown', e => { down = e.isPrimary ? e : null; });
+  canvas.addEventListener('pointercancel', () => { down = null; });
+  canvas.addEventListener('pointermove', e => {
+    if (down && Math.hypot(e.clientX-down.clientX,e.clientY-down.clientY) > 8) down = null;
+  });
   canvas.addEventListener('click', e => {
     if (inSection || cameraTween || !down || Math.hypot(e.clientX-down.clientX,e.clientY-down.clientY) > 6) return;
-    if (!study && handle(e.clientX, e.clientY)) {
+    if (!study && handle(e.clientX, e.clientY, down.pointerType === 'touch' ? 23 : 16)) {
+      tip.hidden = true;
       if (activeLine) openStudy(stationData[last]);
       else selectStation(stationData[last]);
       return;
@@ -671,6 +694,7 @@ let selected = null;
 function clearStation() {
   selected = null;
   $('selection').hidden = $('marker').hidden = $('tooltip').hidden = true;
+  fitMapPanel();
 }
 function selectStation(s) {
   setActive(null);
@@ -692,6 +716,13 @@ function selectStation(s) {
     card.append(list);
   }
   $('selection').hidden = false;
+  card.scrollTop = 0;
+  const currentLevel = card.querySelector('[aria-pressed=true]');
+  if (currentLevel) {
+    const row = currentLevel.parentElement;
+    row.scrollLeft = currentLevel.offsetLeft - row.offsetLeft - (row.clientWidth - currentLevel.offsetWidth)/2;
+  }
+  fitMapPanel();
   const target = new THREE.Vector3(s.x, s.height, s.z);
   const distance = Math.max(450, 320 / camera.aspect, Math.abs(s.street-s.height)*1.6);
   const angle = s.angle + 0.38;
@@ -709,6 +740,15 @@ function focusCrossing(span) {
 
 function setupFinder(spans) {
   const modal = $('finder'), query = $('query'), results = $('results');
+  // The keyboard can shrink the visible area without resizing the layout.
+  function fitFinder() {
+    if (!modal.open) return;
+    const viewport = window.visualViewport;
+    modal.style.setProperty('--available', (viewport?.height ?? innerHeight) + 'px');
+    modal.style.setProperty('--keyboard-top', (viewport?.offsetTop ?? 0) + 'px');
+  }
+  window.visualViewport?.addEventListener('resize', fitFinder);
+  window.visualViewport?.addEventListener('scroll', fitFinder);
   function update() {
     const term=query.value.trim().toLowerCase();
     const crossings=term.length>=2 ? spans.filter(span=>{
@@ -737,7 +777,8 @@ function setupFinder(spans) {
     query.value = '';
     update();
     modal.showModal();
-    query.focus();
+    fitFinder();
+    query.focus({preventScroll:true});
   };
   query.oninput = update;
   query.onkeydown = e => {
@@ -777,6 +818,24 @@ function updateIntro(t) {
   introEls.fill.style.width = (p * 100).toFixed(1) + '%';
 }
 function hideIntro() { if (introEls) { introEls.root.classList.add('hide'); setTimeout(() => { introEls.root.hidden = true; }, 900); } }
+
+// Shift the optical center into the unobstructed space above the phone panel.
+const phonePortrait = matchMedia('(max-width: 760px) and (orientation: portrait)');
+function fitMapPanel() {
+  const panel = selected ? $('selection') : activeLine ? $('profile') : null;
+  if (phonePortrait.matches && panel && !study && !panel.hidden) {
+    const center = (document.querySelector('header').getBoundingClientRect().bottom +
+      panel.getBoundingClientRect().top) / 2;
+    camera.setViewOffset(innerWidth, innerHeight, 0, innerHeight/2 - center, innerWidth, innerHeight);
+    $('marker').style.top = center + 'px';
+  } else {
+    camera.clearViewOffset();
+    $('marker').style.top = '';
+  }
+  dirty = true;
+}
+const panelObserver = new ResizeObserver(fitMapPanel);
+for (const id of ['profile','selection']) panelObserver.observe($(id));
 
 let animDone = false, dirty = true;
 function animate() {
@@ -829,8 +888,16 @@ addEventListener('resize', () => {
   dirty = true;
   camera.aspect = innerWidth / innerHeight;
   camera.updateProjectionMatrix();
+  fitMapPanel();
   if (study) fitStudy();
   else if (inSection) frameCut();
+  else if (animDone && !userMoved && !selected) {
+    if ($('view-harbor').classList.contains('active')) frameCity();
+    else if ($('view-top').classList.contains('active')) frameTop();
+    else if ($('view-skyline').classList.contains('active')) frameSkyline();
+    else if (activeLine) frameLine(activeLine);
+    if (cameraTween) cameraTween.duration = 0;
+  }
   renderer.setSize(innerWidth, innerHeight);
   resolution.set(innerWidth, innerHeight);
   for (const m of lineMaterials) m.resolution.copy(resolution);
